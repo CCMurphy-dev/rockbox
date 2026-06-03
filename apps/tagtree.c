@@ -80,6 +80,7 @@ struct tagentry {
     int extraseek;
     int customaction;
     char* album_name;
+    int sort_year; /* album release year for year-based sort; 0 if unknown */
 };
 
 static struct tagentry* tagtree_get_entry(struct tree_context *c, int id);
@@ -931,6 +932,23 @@ static int compare_with_albums(const void *p1, const void *p2)
     return qsort_fn(e1->name, e2->name, MAX_PATH);
 }
 
+
+/* Sort albums most-recent-first; ties or unknown years fall back to alpha. */
+static int compare_by_year_desc(const void *p1, const void *p2)
+{
+    const struct tagentry *e1 = (const struct tagentry *)p1;
+    const struct tagentry *e2 = (const struct tagentry *)p2;
+    int y1 = e1->sort_year;
+    int y2 = e2->sort_year;
+    if (y1 != y2)
+    {
+        if (y1 == 0) return 1;  /* unknown year sorts to end */
+        if (y2 == 0) return -1;
+        return y2 - y1;         /* descending: most recent first */
+    }
+    return qsort_fn(e1->name, e2->name, MAX_PATH);
+}
+
 static void tagtree_buffer_event(unsigned short id, void *ev_data)
 {
     (void)id;
@@ -1570,6 +1588,50 @@ static struct tagentry* get_entries(struct tree_context *tc)
     return core_get_data(tc->cache.entries_handle);
 }
 
+/* Re-sort the album-level entries by year (most-recent first).
+ * Uses tagtree_get_item_subtitle (the display code path) to fetch year —
+ * this is the known-working path that succeeds after retrieve_entries closes. */
+static void year_sort_albums(struct tree_context *c, int count)
+{
+    if (!csi || count <= 0 || c->currtable != TABLE_NAVIBROWSE)
+        return;
+    core_pin(tagtree_handle);
+    bool is_album = (csi->tagorder[c->currextra] == tag_album);
+    core_unpin(tagtree_handle);
+    if (!is_album)
+        return;
+
+    int start = c->special_entry_count;
+    int n = count - start;
+    if (n <= 0)
+        return;
+
+    /* Fetch years via tagtree_get_item_subtitle (same tagcache path used for
+     * display). Subtitle format: "N tracks - YYYY" or "N tracks". */
+    int *years = (int *)alloca(n * sizeof(int));
+    char buf[48];
+    for (int i = 0; i < n; i++)
+    {
+        years[i] = 0;
+        if (tagtree_get_item_subtitle(c, start + i, buf, sizeof(buf)) == 0)
+        {
+            const char *p = strrchr(buf, '-');
+            if (p && p > buf && p[-1] == ' ' && p[1] == ' ')
+                years[i] = atoi(p + 2);
+        }
+    }
+
+    /* Write years back and re-sort. Re-fetch entries pointer in case buflib
+     * compacted during the subtitle calls above. */
+    tree_lock_cache(c);
+    struct tagentry *entries = get_entries(c);
+    for (int i = 0; i < n; i++)
+        entries[start + i].sort_year = years[i];
+    qsort_fn = global_settings.interpret_numbers ? strnatcasecmp_n : strncasecmp;
+    qsort(&entries[start], n, sizeof(struct tagentry), compare_by_year_desc);
+    tree_unlock_cache(c);
+}
+
 static void tcs_get_basename(struct tagcache_search *tcs, bool is_basename)
 {
     if (is_basename)
@@ -1710,45 +1772,8 @@ static int retrieve_entries(struct tree_context *c, int offset, bool init)
     tree_lock_cache(c);
     struct tagentry *dptr = core_get_data(c->cache.entries_handle);
 
-    if (tag != tag_title && tag != tag_filename)
-    {
-        bool show_album_sorted = (tag == tag_album);
-        int show_album_sorted_offset = (show_album_sorted ? 1 : 0);
-        if (offset == 0 && show_album_sorted)
-        {
-            dptr->newtable = TABLE_ALLSUBENTRIES_SORTED_BY_ALBUMS;
-            dptr->name = ID2P(LANG_TAGNAVI_ALL_TRACKS_SORTED_BY_ALBUM);
-            dptr->extraseek = 0;
-            dptr->customaction = ONPLAY_NO_CUSTOMACTION;
-            dptr++;
-            current_entry_count++;
-            c->special_entry_count++;
-        }
-        if (offset <= (show_album_sorted_offset))
-        {
-            dptr->newtable = TABLE_ALLSUBENTRIES;
-            dptr->name = ID2P(LANG_TAGNAVI_ALL_TRACKS);
-            dptr->extraseek = 0;
-            dptr->customaction = ONPLAY_NO_CUSTOMACTION;
-            dptr++;
-            current_entry_count++;
-            c->special_entry_count++;
-        }
-        if (offset <= (1 + show_album_sorted_offset))
-        {
-            dptr->newtable = TABLE_NAVIBROWSE;
-            dptr->name = ID2P(LANG_TAGNAVI_RANDOM);
-            dptr->extraseek = -1;
-            dptr->customaction = ONPLAY_NO_CUSTOMACTION;
-            dptr++;
-            current_entry_count++;
-            c->special_entry_count++;
-        }
-
-        total_count += 2;
-        if (show_album_sorted)
-            total_count++;
-    }
+    /* [All tracks], [All tracks sorted by album], and [Random] special
+     * entries suppressed — classicpod_dark theme uses clean category lists. */
 
     while (tagcache_get_next(&tcs, tcs_buf, tcs_bufsz))
     {
@@ -1886,6 +1911,7 @@ static int retrieve_entries(struct tree_context *c, int offset, bool init)
             dptr->album_name = NULL;
         }
 entry_skip_formatter:
+        dptr->sort_year = 0;
         dptr++;
         current_entry_count++;
 
@@ -1917,11 +1943,13 @@ entry_skip_formatter:
             qsort_fn = sort_inverse ? strncasecmp_inv : strncasecmp;
 
         struct tagentry *entries = get_entries(c);
+        int (*cmp_fn)(const void *, const void *) =
+            (c->currtable == TABLE_ALLSUBENTRIES_SORTED_BY_ALBUMS) ? compare_with_albums :
+            compare;
         qsort(&entries[c->special_entry_count],
               current_entry_count - c->special_entry_count,
               sizeof(struct tagentry),
-              c->currtable == TABLE_ALLSUBENTRIES_SORTED_BY_ALBUMS ? compare_with_albums : compare
-        );
+              cmp_fn);
     }
 
     if (!init)
@@ -2080,6 +2108,7 @@ int tagtree_load(struct tree_context* c)
             cpu_boost(true);
             count = retrieve_entries(c, 0, true);
             cpu_boost(false);
+            year_sort_albums(c, count); /* re-sort albums by year after search is closed */
             break;
 
         default:
@@ -2378,6 +2407,131 @@ int tagtree_get_custom_action(struct tree_context* c)
     if (c->dirlength == 0)
         return 0;
     return tagtree_get_entry(c, c->selected_item)->customaction;
+}
+
+/* Return the filesystem folder path that contains art for a tag browser entry.
+ *
+ * For track entries (TABLE_PLAYTRACK): returns the album directory.
+ * For artist/album entries: finds the first matching track and returns its
+ *   album directory (or goes one level higher at artist level).
+ *
+ * Returns 0 on success with buf filled, or negative on failure.
+ */
+int tagtree_get_item_folder(struct tree_context *c, int item,
+                            char *buf, int buflen)
+{
+    struct tagentry *e = tagtree_get_entry(c, item);
+    if (!e)
+        return -1;
+
+    char filename[MAX_PATH];
+    bool ok = false;
+
+    if (e->newtable == TABLE_PLAYTRACK)
+    {
+        /* Track: retrieve filename directly via idx_id stored in extraseek */
+        struct tagcache_search tcs;
+        if (!tagcache_search(&tcs, tag_filename))
+            return -1;
+        ok = tagcache_retrieve(&tcs, e->extraseek, tag_filename,
+                               filename, sizeof(filename));
+        tagcache_search_finish(&tcs);
+        if (!ok || !filename[0])
+            return -1;
+        /* Strip filename to get directory */
+        strlcpy(buf, filename, buflen);
+        char *slash = strrchr(buf, '/');
+        if (slash) *slash = '\0';
+        return (buf[0] != '\0') ? 0 : -1;
+    }
+    else
+    {
+        /* Determine filter tag from the current tagorder level.
+         * This correctly handles database:album (tag_album at level 0) vs
+         * database:albumartist→artist (tag_albumartist at level 0, tag_album at level 1). */
+        int level = c->currextra;
+        int curr_tag = (csi && level >= 0 && level < MAX_TAGS) ? csi->tagorder[level] : -1;
+        bool at_album_level = (curr_tag == tag_album);
+        int filter_tag = at_album_level ? tag_album :
+                         (curr_tag > 0 ? curr_tag : tag_artist);
+
+        struct tagcache_search tcs;
+        if (!tagcache_search(&tcs, tag_filename))
+            return -1;
+        tagcache_search_add_filter(&tcs, filter_tag, e->extraseek);
+        ok = tagcache_get_next(&tcs, filename, sizeof(filename));
+        tagcache_search_finish(&tcs);
+
+        if (!ok || !filename[0])
+            return -1;
+
+        /* Strip the track filename to get the album directory */
+        strlcpy(buf, filename, buflen);
+        char *slash = strrchr(buf, '/');
+        if (slash) *slash = '\0';
+
+        /* At artist/genre level go up one more directory (album dir → artist dir) */
+        if (!at_album_level)
+        {
+            slash = strrchr(buf, '/');
+            if (slash) *slash = '\0';
+        }
+
+        return (buf[0] != '\0') ? 0 : -1;
+    }
+}
+
+/**
+ * Get subtitle text for a database browser item.
+ * For album-level items (csi->tagorder[currextra] == tag_album):
+ *   - Top-level album list (currextra == 0): returns artist name
+ *   - Artist→album sub-level (currextra > 0): returns "N tracks · YYYY"
+ * Returns 0 on success (buf filled), -1 for no subtitle.
+ */
+int tagtree_get_item_subtitle(struct tree_context *c, int item, char *buf, int buflen)
+{
+    if (!csi) return -1;
+    int level = c->currextra;
+    if (level < 0 || level >= MAX_TAGS) return -1;
+    int curr_tag = csi->tagorder[level];
+    if (curr_tag != tag_album) return -1;
+
+    struct tagentry *e = tagtree_get_entry(c, item);
+    if (!e) return -1;
+
+    struct tagcache_search tcs;
+    if (!tagcache_search(&tcs, tag_filename)) return -1;
+    tagcache_search_add_filter(&tcs, tag_album, e->extraseek);
+
+    int track_count = 0;
+    int year = 0;
+    char artist[TAG_MAXLEN + 1];
+    artist[0] = '\0';
+    bool got_first = false;
+    char dummy[MAX_PATH];
+
+    while (tagcache_get_next(&tcs, dummy, sizeof(dummy))) {
+        if (!got_first) {
+            got_first = true;
+            year = (int)tagcache_get_numeric(&tcs, tag_year);
+            if (level == 0)
+                tagcache_retrieve(&tcs, tcs.idx_id, tag_artist, artist, sizeof(artist));
+        }
+        track_count++;
+    }
+    tagcache_search_finish(&tcs);
+
+    if (!got_first) return -1;
+
+    if (level == 0 && artist[0]) {
+        /* Top-level album list: show artist name */
+        strlcpy(buf, artist, buflen);
+    } else if (year > 0) {
+        snprintf(buf, buflen, "%d tracks - %d", track_count, year);
+    } else {
+        snprintf(buf, buflen, "%d tracks", track_count);
+    }
+    return 0;
 }
 
 static void swap_array_bool(bool *a, bool *b)

@@ -356,6 +356,25 @@ int ft_load(struct tree_context* c, const char* tempdir)
             continue;
         }
 
+        /* filter out embedded cover art files used by the thumbnail cache */
+        if (*c->dirfilter != SHOW_ALL && !(info.attribute & ATTR_DIRECTORY)) {
+            static const char * const art_names[] = {
+                "cover.jpg", "cover.jpeg", "cover.bmp",
+                "folder.jpg", "folder.jpeg",
+                "Folder.jpg", "Cover.jpg",
+                "artwork.jpg", "art.jpg",
+                NULL
+            };
+            bool is_art = false;
+            for (int ai = 0; art_names[ai]; ai++) {
+                if (strcasecmp((char *)entry->d_name, art_names[ai]) == 0) {
+                    is_art = true;
+                    break;
+                }
+            }
+            if (is_art) continue;
+        }
+
         if (*c->dirfilter == SHOW_PLUGINS && (dptr->attr & ATTR_DIRECTORY) &&
             (dptr->attr &
             (ATTR_HIDDEN | ATTR_SYSTEM | ATTR_VOLUME_ID | ATTR_VOLUME)) != 0) {

@@ -35,6 +35,7 @@ struct entry {
     #ifdef HAVE_TAGCACHE
     int customaction; /* db use */
     char* album_name; /* db use */
+    int sort_year;    /* db use: album release year for year-based sort; 0 if unknown */
     #endif
 };
 
@@ -141,5 +142,11 @@ void tree_restore(void);
 
 bool bookmark_play(char* resume_file, int index, unsigned long elapsed,
                    unsigned long offset, int seed, char *filename);
+
+#ifdef HAVE_BACKDROP_IMAGE
+bool tree_update_folder_backdrop(const char *dir);
+bool tree_update_album_menu_backdrop(const char *dir);
+bool tree_update_cover_backdrop(const char *dir);
+#endif
 
 #endif
