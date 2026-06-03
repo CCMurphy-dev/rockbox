@@ -60,6 +60,12 @@ static inline void udelay(unsigned usecs)
 
 static inline unsigned int current_core(void)
 {
+#ifdef SIMULATOR
+    /* In the simulator PROCESSOR_ID (0x60000000) is not a real hardware
+     * register — reading it returns garbage and breaks multi-core thread
+     * lookup. The simulator is single-core, so always return CPU (0). */
+    return CPU;
+#else
     /*
      * PROCESSOR_ID seems to be 32-bits:
      * CPU = 0x55555555 = |01010101|01010101|01010101|01010101|
@@ -74,6 +80,7 @@ static inline unsigned int current_core(void)
         : "r"(&PROCESSOR_ID)
     );
     return core;
+#endif
 }
 
 /* Return the actual ID instead of core index */

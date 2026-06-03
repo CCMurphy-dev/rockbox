@@ -483,3 +483,16 @@ void init_threads(void)
     /* We're the main thead - perform exit - doesn't return. */
     sim_do_exit();
 }
+
+/* Stub for SDL threads build — priority is not meaningful for SDL threads */
+int thread_get_priority(unsigned int thread_id)
+{
+    (void)thread_id;
+    return 0;
+}
+
+int thread_set_priority(unsigned int thread_id, int priority)
+{
+    (void)thread_id; (void)priority;
+    return 0;
+}
