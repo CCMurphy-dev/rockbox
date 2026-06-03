@@ -34,6 +34,56 @@ The tag database browser (Album Artist → Artist → Album) gets the card treat
 
 ---
 
+## Setting up album and artist artwork
+
+The backdrop system and per-row thumbnails rely on artwork files sitting **next to your music**. The `setup-art.py` script handles this automatically — it walks your music library, extracts or downloads art, and generates all the derivative files Rockbox needs.
+
+#### Install dependencies
+
+```sh
+cd podissimo
+pip install -r requirements.txt
+```
+
+Dependencies:
+- `requests` — HTTP downloads from MusicBrainz / Deezer
+- `mutagen` — reads embedded art and tags from MP3 / FLAC / M4A / OGG / Opus
+- `Pillow` — resizes images, applies rounded corners, generates backdrop composites *(optional but strongly recommended)*
+
+#### Run the script
+
+```sh
+python3 podissimo/setup-art.py /path/to/your/Music --verbose
+```
+
+For each **album directory** (contains audio files) it saves:
+- `cover.jpg` — album art, ≤500 px, rounded corners baked in for list thumbnails
+- `.cover_backdrop.jpg` — blurred full-screen composite with sharp centred art (WPS backdrop)
+- `.menu_backdrop.jpg` — split-screen backdrop: blurred left, crisp art right (menu backdrop)
+
+For each **artist directory** (contains album subdirs) it saves:
+- `folder.jpg` — artist photo (Deezer → MusicBrainz Wikimedia → first album cover as fallback)
+- `folder_backdrop.jpg` — blurred full-screen version (database browser backdrop)
+
+Art sources (in priority order):
+1. Embedded ID3 / FLAC / M4A tags
+2. [MusicBrainz Cover Art Archive](https://coverartarchive.org) (free, no key)
+3. [Deezer API](https://developers.deezer.com) for artist photos (free, no key)
+4. MusicBrainz Wikimedia links for artist photos
+5. Copy of first child album's `cover.jpg` as a last resort
+
+Useful flags:
+```sh
+--dry-run       # show what would be written without touching any files
+--force         # overwrite existing cover.jpg / folder.jpg
+--skip-artist   # only process album art
+--skip-album    # only process artist art
+```
+
+After running, copy your music library to the iPod (or point the simulator's simdisk symlink at it) and the backdrops will appear automatically.
+
+---
+
 ## Installing on a real iPod
 
 ### Option A — Theme only (no recompile needed)
@@ -138,7 +188,9 @@ This writes `sf_icons.16x16.bmp` and `sf_icons.22x22.bmp` into the simulator's s
 │   │       └── podissimo/      (BMP image assets)
 │   ├── build-simulator.sh
 │   ├── run-simulator.sh
-│   └── gen-icons.swift
+│   ├── gen-icons.swift
+│   ├── setup-art.py        (album/artist art fetcher + backdrop generator)
+│   └── requirements.txt
 └── README.md
 ```
 
