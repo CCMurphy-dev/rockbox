@@ -777,8 +777,15 @@ void LCDFN(bmp_part)(const struct bitmap* bm, int src_x, int src_y,
 {
 #if LCDM(DEPTH) > 1
     if (bm->format != FORMAT_MONO)
-        LCDFN(bitmap_part)((FBFN(data)*)(bm->data),
-            src_x, src_y, THIS_STRIDE(bm->width, bm->height), x, y, width, height);
+    {
+        int stride = THIS_STRIDE(bm->width, bm->height);
+        if (bm->format & FORMAT_TRANSPARENT)
+            LCDFN(bitmap_transparent_part)((FBFN(data)*)(bm->data),
+                src_x, src_y, stride, x, y, width, height);
+        else
+            LCDFN(bitmap_part)((FBFN(data)*)(bm->data),
+                src_x, src_y, stride, x, y, width, height);
+    }
     else
 #endif
         LCDFN(mono_bitmap_part)(bm->data,

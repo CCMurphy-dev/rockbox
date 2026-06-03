@@ -64,6 +64,9 @@ bool skin_backdrops_preload(void);
 void skin_backdrop_show(int backdrop_id);
 void skin_backdrop_load_setting(void);
 void skin_backdrop_unload(int backdrop_id);
+/* Set (or clear with buf=NULL) an externally-decoded pixel buffer to show
+ * instead of the SBS backdrop buffer (e.g. folder_backdrop.jpg from tree.c). */
+void skin_backdrop_set_folder_override(int sbs_backdrop_id, fb_data *buf);
 #define BACKDROP_BUFFERNAME "#backdrop_buffer#"
 void skin_backdrop_set_buffer(int backdrop_id, struct skin_viewport *svp);
 

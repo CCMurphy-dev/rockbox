@@ -61,6 +61,9 @@
 #include "talk.h"
 #include "plugin.h"
 #include "misc.h"
+#ifdef HAVE_LCD_COLOR
+#include "thumb_cache.h"
+#endif
 #include "dircache.h"
 #ifdef HAVE_TAGCACHE
 #include "tagcache.h"
@@ -181,6 +184,9 @@ int main(void)
         screens[i].update();
     }
     list_init();
+#ifdef HAVE_LCD_COLOR
+    thumb_cache_init();
+#endif
     tree_init();
 #if defined(HAVE_DEVICEDATA) && !defined(BOOTLOADER) /* SIMULATOR */
     verify_device_data();

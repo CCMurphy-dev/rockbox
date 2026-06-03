@@ -63,6 +63,7 @@
 #include "statusbar-skinned.h"
 #include "skin_engine/wps_internals.h"
 #include "open_plugin.h"
+#include "tree.h"
 
 #ifdef USB_ENABLE_AUDIO
 #include "usbstack/usb_audio.h"
@@ -591,6 +592,8 @@ static void gwps_enter_wps(bool theme_enabled)
 #endif
         /* make the backdrop actually take effect */
 #ifdef HAVE_BACKDROP_IMAGE
+        /* Clear any per-folder backdrop override so WPS shows its own album art */
+        skin_backdrop_set_folder_override(-1, NULL);
         skin_backdrop_show(gwps->data->backdrop_id);
 #endif
         display->clear_display();
@@ -822,6 +825,20 @@ long gui_wps_show(void)
             case ACTION_WPS_CONTEXT:
             {
                 gwps_leave_wps(true);
+#ifdef HAVE_BACKDROP_IMAGE
+                /* Load .menu_backdrop.jpg from the current track's directory
+                 * so the context menu shows the right backdrop. */
+                {
+                    char ctx_dir[MAX_PATH];
+                    strlcpy(ctx_dir, state->id3->path, sizeof(ctx_dir));
+                    char *slash = strrchr(ctx_dir, '/');
+                    if (slash && slash != ctx_dir)
+                    {
+                        *slash = '\0';
+                        tree_update_album_menu_backdrop(ctx_dir);
+                    }
+                }
+#endif
                 int retval = onplay(state->id3->path,
                        FILE_ATTR_AUDIO, CONTEXT_WPS, hotkey, ONPLAY_NO_CUSTOMACTION);
                 /* if music is stopped in the context menu we want to exit the wps */

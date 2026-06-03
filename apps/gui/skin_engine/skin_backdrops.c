@@ -43,6 +43,17 @@ static struct skin_backdrop {
 
 static int current_lcd_backdrop[NB_SCREENS];
 
+/* Folder backdrop override — when active, skin_backdrop_show() redirects the SBS
+ * backdrop to this externally-decoded pixel buffer (e.g. folder_backdrop.jpg). */
+static fb_data *folder_backdrop_override_buf = NULL;
+static int      folder_backdrop_override_id  = -1;
+
+void skin_backdrop_set_folder_override(int sbs_backdrop_id, fb_data *buf)
+{
+    folder_backdrop_override_id  = sbs_backdrop_id;
+    folder_backdrop_override_buf = buf;
+}
+
 bool skin_backdrop_get_debug(int index, char **path, int *ref_count, size_t *size)
 {
 
@@ -279,7 +290,15 @@ void skin_backdrop_show(int backdrop_id)
     enum screen_type screen = backdrops[backdrop_id].screen;
 #endif
 
-    if ((backdrops[backdrop_id].loaded == false) ||
+    /* Folder override takes priority — show it even if no static backdrop is loaded.
+     * This handles themes with backdrop: - (no backdrop file) where loaded == false. */
+    if (folder_backdrop_override_buf &&
+        backdrop_id == folder_backdrop_override_id)
+    {
+        screens[screen].backdrop_show(folder_backdrop_override_buf);
+        current_lcd_backdrop[screen] = backdrop_id;
+    }
+    else if ((backdrops[backdrop_id].loaded == false) ||
         (backdrops[backdrop_id].name[0] == '-' &&
         backdrops[backdrop_id].name[2] == '\0'))
     {
@@ -288,7 +307,7 @@ void skin_backdrop_show(int backdrop_id)
     }
     else if (backdrops[backdrop_id].buffer)
     {
-        screens[screen].backdrop_show(backdrops[backdrop_id].buffer);
+        screens[screen].backdrop_show((fb_data *)backdrops[backdrop_id].buffer);
         current_lcd_backdrop[screen] = backdrop_id;
     }
 }
