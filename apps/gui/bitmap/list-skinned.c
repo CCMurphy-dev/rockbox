@@ -200,6 +200,11 @@ bool skinlist_draw(struct screen *display, struct gui_synclist *list)
     if (!label)
         return false;
 
+    if (list->backdrop_vp[screen])
+    {
+        display->set_viewport(list->backdrop_vp[screen]);
+        display->clear_viewport();
+    }
     display->set_viewport(parent);
     display->clear_viewport();
     current_item = list->selected_item;

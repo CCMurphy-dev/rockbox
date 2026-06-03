@@ -96,6 +96,17 @@ struct list_putlineinfo_t {
     bool is_title;
     bool show_cursor;
     bool have_icons;
+
+    /* Per-item thumbnail art (NULL if none) */
+    const void *art_pixels; /* fb_data[THUMB_SIZE*THUMB_SIZE] or NULL */
+    int art_size;           /* thumbnail width/height in pixels */
+
+    /* Optional secondary subtitle text (NULL or "" = none) */
+    const char *info_str;
+
+    /* True when this item is the first/last in the visible panel (for rounded corners) */
+    bool is_panel_top;
+    bool is_panel_bot;
 };
 
 typedef void list_draw_item(struct list_putlineinfo_t *list_info);
@@ -168,6 +179,14 @@ struct gui_synclist
     list_speak_item *callback_speak_item;
     list_draw_item *callback_draw_item;
 
+    /* Optional: returns folder path for per-item album art thumbnails.
+     * Same signature as list_get_name. Return NULL / empty string for no art. */
+    list_get_name *callback_get_item_art;
+
+    /* Optional: returns secondary subtitle text (e.g. "5 albums", "12 tracks").
+     * Same signature as list_get_name. Return NULL / empty string for no subtitle. */
+    list_get_name *callback_get_item_info;
+
     /* The data that will be passed to the callback function YOU implement */
     void * data;
     /* The optional title, set to NULL for none */
@@ -181,6 +200,29 @@ struct gui_synclist
     struct list_selection_color *selection_color;
 #endif
     struct viewport *parent[NB_SCREENS];
+
+    /* Inline backing stores for split-panel viewport (written by init_menu_lists).
+     * _full_vp = full-width region cleared from backdrop on each draw.
+     * _list_vp = narrowed left-panel where list items draw.
+     * Safe because gui_synclist lives on do_menu's stack for its entire lifetime. */
+    struct viewport _full_vp[NB_SCREENS];
+    struct viewport _list_vp[NB_SCREENS];
+
+    /* When non-NULL, this viewport is cleared from backdrop before parent on
+     * every list draw — keeps the right panel in sync and prevents bleed.
+     * Points to _full_vp[i] when split is active; NULL otherwise.
+     * Reset to NULL by gui_synclist_init. */
+    struct viewport *backdrop_vp[NB_SCREENS];
+
+    /* Draw card background on all items even without per-item art thumbnails */
+    bool force_cards;
+
+    /* When force_cards is true and this is set, card rows draw their icon from
+     * this BMP strip at card_icon_size×card_icon_size instead of the global
+     * iconset.  Uses the same magenta transparent-key convention.
+     * Reset to NULL / 0 by gui_synclist_init. */
+    struct bitmap *card_icon_bmp;
+    int card_icon_size;
 
 #ifdef HAVE_TOUCHSCREEN
     int y_pos; /* absolute Y coordinate, used for smooth scrolling */
@@ -204,6 +246,13 @@ extern void gui_synclist_set_nb_items(struct gui_synclist * lists, int nb_items)
 extern void gui_synclist_set_icon_callback(struct gui_synclist * lists, list_get_icon icon_callback);
 extern void gui_synclist_set_voice_callback(struct gui_synclist * lists, list_speak_item voice_callback);
 extern void gui_synclist_set_viewport_defaults(struct viewport *vp, enum screen_type screen);
+/* Set callback that returns folder path for per-item album art thumbnails */
+extern void gui_synclist_set_art_callback(struct gui_synclist *lists,
+                                          list_get_name *art_callback);
+/* Set callback that returns secondary subtitle text for list items */
+extern void gui_synclist_set_info_callback(struct gui_synclist *lists,
+                                           list_get_name *info_callback);
+
 #ifdef HAVE_LCD_COLOR
 extern void gui_synclist_set_color_callback(struct gui_synclist * lists, list_get_color color_callback);
 extern void gui_synclist_set_sel_color(struct gui_synclist * lists, struct list_selection_color *list_sel_color);

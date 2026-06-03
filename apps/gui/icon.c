@@ -58,6 +58,7 @@ enum Iconset {
 static struct iconset {
     struct bitmap bmp;
     bool loaded;
+    bool transparent;   /* loaded with FORMAT_TRANSPARENT (magenta key) */
     int handle;
 } iconsets[Iconset_Count][NB_SCREENS];
 
@@ -134,8 +135,20 @@ void screen_put_iconxy(struct screen * display,
     if (is_rtl)
         xpos = display->getwidth() - xpos - width;
 
-
-    display->bmp_part(iconset, 0, height * icon, xpos, ypos, width, height);
+    /* For user-loaded icon sets the BMP was loaded with FORMAT_TRANSPARENT
+     * (magenta key), but bmp.c strips that flag from bm->format.
+     * Use transparent_bitmap_part directly so the magenta pixels are masked. */
+    if (icon < Icon_Last_Themeable && iconsets[Iconset_user][screen].loaded)
+    {
+        display->transparent_bitmap_part(iconset->data,
+            0, height * icon,
+            STRIDE(screen, iconset->width, iconset->height),
+            xpos, ypos, width, height);
+    }
+    else
+    {
+        display->bmp_part(iconset, 0, height * icon, xpos, ypos, width, height);
+    }
 }
 
 void screen_put_cursorxy(struct screen * display, int x, int y, bool on)
@@ -172,6 +185,7 @@ static void load_icons(const char* filename, enum Iconset iconset,
     ssize_t buf_reqd;
 
     ic->loaded = false;
+    ic->transparent = false;
     ic->handle = CLB_ALOC_ERR;
     if (filename[0] && filename[0] != '-')
     {
@@ -182,6 +196,7 @@ static void load_icons(const char* filename, enum Iconset iconset,
         {
             ic->bmp.data = core_get_data(ic->handle);
             ic->loaded = true;
+            ic->transparent = true;  /* always loaded with FORMAT_TRANSPARENT */
         }
     }
 }

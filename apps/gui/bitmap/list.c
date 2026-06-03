@@ -34,6 +34,9 @@
 #include "screen_access.h"
 #include "list.h"
 #include "scrollbar.h"
+#ifdef HAVE_LCD_COLOR
+#include "thumb_cache.h"
+#endif
 #include "lang.h"
 #include "sound.h"
 #include "misc.h"
@@ -44,6 +47,8 @@
 
 #define ICON_PADDING 1
 #define ICON_PADDING_S "1"
+/* Left margin — insets thumbnails and text from the viewport's left edge */
+#define LIST_LEFT_MARGIN 8
 
 #ifdef HAVE_TOUCHSCREEN
 /* used in gui_synclist->scroll_mode */
@@ -95,9 +100,53 @@ static int list_icon_width(enum screen_type screen)
     return get_icon_width(screen) + ICON_PADDING * 2;
 }
 
+#ifdef HAVE_LCD_COLOR
+/* Alpha-composite a solid color over backdrop pixels already in the framebuffer.
+ * x, y are viewport-relative coordinates. alpha: 0=transparent, 255=opaque.
+ * top_r / bot_r: corner radius for the top / bottom edges (0 = square). */
+static void blend_fill(int x, int y, int w, int h, unsigned color, int alpha,
+                       int top_r, int bot_r)
+{
+    int cr = RGB_UNPACK_RED(color);
+    int cg = RGB_UNPACK_GREEN(color);
+    int cb = RGB_UNPACK_BLUE(color);
+    int inv = 256 - alpha;
+    int abs_x = lcd_current_viewport->x + x;
+    int abs_y0 = lcd_current_viewport->y + y;
+    for (int dy = 0; dy < h; dy++) {
+        fb_data *row = FBADDR(abs_x, abs_y0 + dy);
+        /* Compute how many pixels to skip at each corner on this row */
+        int skip = 0;
+        if (dy < top_r) {
+            int r = top_r, py = dy;
+            for (int px = 0; px < r; px++) {
+                int cx = r - px, cy = r - py;
+                if (cx*cx + cy*cy > r*r) skip++;
+                else break;
+            }
+        } else if (dy >= h - bot_r) {
+            int r = bot_r, py = h - 1 - dy;
+            for (int px = 0; px < r; px++) {
+                int cx = r - px, cy = r - py;
+                if (cx*cx + cy*cy > r*r) skip++;
+                else break;
+            }
+        }
+        for (int dx = skip; dx < w - skip; dx++) {
+            fb_data px = row[dx];
+            row[dx] = LCD_RGBPACK(
+                (RGB_UNPACK_RED(px)   * inv + cr * alpha) >> 8,
+                (RGB_UNPACK_GREEN(px) * inv + cg * alpha) >> 8,
+                (RGB_UNPACK_BLUE(px)  * inv + cb * alpha) >> 8
+            );
+        }
+    }
+}
+#endif /* HAVE_LCD_COLOR */
+
 static void _default_listdraw_fn(struct list_putlineinfo_t *list_info)
 {
-    struct screen *display = list_info->display; 
+    struct screen *display = list_info->display;
     int x = list_info->x;
     int y = list_info->y;
     int item_indent = list_info->item_indent;
@@ -110,6 +159,185 @@ static void _default_listdraw_fn(struct list_putlineinfo_t *list_info)
     struct line_desc *linedes = list_info->linedes;
     const char *dsp_text = list_info->dsp_text;
 
+#ifdef HAVE_LCD_COLOR
+    /* Save full row height before two-line mode shrinks linedes->height.
+     * Used for art centering and two-line text block vertical centering. */
+    int full_row_h = linedes->height;
+
+    /* Two-line mode: when a subtitle info string is present, shrink the
+     * primary line descriptor so put_line renders at charheight, then we
+     * vertically centre both lines within the full row below. */
+    struct line_desc primary_ld;
+    bool has_info = !is_title
+                    && list_info->info_str
+                    && list_info->info_str[0];
+    /* has_card: draw card background whenever the row shows an art thumbnail,
+     * whether or not it also has a subtitle (e.g. track rows have art but
+     * no subtitle and still need the consistent card treatment). */
+    bool has_card = !is_title
+                    && ((list_info->art_pixels && list_info->art_size > 0)
+                        || (list_info->list && list_info->list->force_cards));
+    if (has_card)
+    {
+        primary_ld = *linedes;
+        primary_ld.scroll = false; /* card items always truncate; scrolling with
+                                      STYLE_NONE leaves no background clear on each
+                                      scroll tick, causing text smearing */
+        if (has_info)
+            primary_ld.height = display->getcharheight();
+        linedes = &primary_ld;
+    }
+
+    /* Card background — connected rows, no gaps between them.
+     * Selected: frosted-glass translucent white highlight.
+     * Unselected: semi-transparent dark overlay so backdrop bleeds through.
+     * STYLE_NONE|STYLE_COLORED: suppress put_line's own selection bar fill. */
+    if (has_card)
+    {
+        int card_y = list_info->y;
+        int card_h = full_row_h;
+        /* Panel spans viewport minus LIST_LEFT_MARGIN on each side */
+        int panel_w = list_info->vp->width - 2 * LIST_LEFT_MARGIN;
+        int tr = list_info->is_panel_top ? 6 : 0;
+        int br = list_info->is_panel_bot ? 6 : 0;
+        if (is_selected)
+        {
+            blend_fill(LIST_LEFT_MARGIN, card_y, panel_w, card_h,
+                       LCD_RGBPACK(255, 255, 255), 55, tr, br);
+            primary_ld.text_color = LCD_RGBPACK(255, 255, 255);
+        }
+        else
+        {
+            blend_fill(LIST_LEFT_MARGIN, card_y, panel_w, card_h,
+                       LCD_RGBPACK(10, 10, 20), 120, tr, br);
+            primary_ld.text_color = LCD_RGBPACK(255, 255, 255);
+        }
+        /* Subtle 1px divider between rows */
+        if (!list_info->is_panel_top)
+            blend_fill(LIST_LEFT_MARGIN, card_y, panel_w, 1,
+                       LCD_RGBPACK(255, 255, 255), 30, 0, 0);
+        primary_ld.style = STYLE_NONE | STYLE_COLORED;
+    }
+#endif
+
+#ifdef HAVE_LCD_COLOR
+    /* Draw per-item thumbnail art flush to the top of the row.
+     * Corner pixels at the left edge are skipped (same radius as the card)
+     * so those positions keep the backdrop — transparent art corners. */
+    int art_shift = 0;
+    if (!is_title && list_info->art_pixels && list_info->art_size > 0)
+    {
+        int sz = list_info->art_size;
+        int art_y = y; /* flush to top, before text-centering adjusts y */
+        int r = 6;
+        bool do_tr = list_info->is_panel_top && has_info;
+        bool do_br = list_info->is_panel_bot && has_info;
+        fb_data *art = (fb_data *)list_info->art_pixels;
+        int abs_x0 = lcd_current_viewport->x + x;
+        int abs_y0 = lcd_current_viewport->y + art_y;
+        for (int dy = 0; dy < sz; dy++) {
+            /* Compute left-edge corner skip matching blend_fill logic */
+            int skip = 0;
+            if (do_tr && dy < r) {
+                for (int px = 0; px < r; px++) {
+                    int cx = r - px, cy = r - dy;
+                    if (cx*cx + cy*cy > r*r) skip++; else break;
+                }
+            } else if (do_br && dy >= sz - r) {
+                int py = sz - 1 - dy;
+                for (int px = 0; px < r; px++) {
+                    int cx = r - px, cy = r - py;
+                    if (cx*cx + cy*cy > r*r) skip++; else break;
+                }
+            }
+            fb_data *dst_row = FBADDR(abs_x0 + skip, abs_y0 + dy);
+            memcpy(dst_row, art + dy * sz + skip, (sz - skip) * sizeof(fb_data));
+        }
+        art_shift = sz + 6; /* 6px gap between thumbnail and text */
+    }
+
+    /* Card-specific larger icon (e.g. root menu) — drawn when force_cards is
+     * set, no thumbnail art is present, and card_icon_bmp is loaded.
+     * Uses the same magenta transparent-key convention as the regular iconset. */
+    bool card_icon_drawn = false;
+    if (has_card && !art_shift && !is_title
+        && list_info->list && list_info->list->card_icon_bmp
+        && list_info->list->card_icon_size > 0
+        && icon >= 0 && icon < Icon_Last_Themeable)
+    {
+        int isz = list_info->list->card_icon_size;
+        struct bitmap *ibmp = list_info->list->card_icon_bmp;
+        int icon_y = list_info->y + (full_row_h - isz) / 2;
+        display->transparent_bitmap_part(ibmp->data,
+            0, isz * icon,
+            STRIDE(display->screen_type, ibmp->width, ibmp->height),
+            x, icon_y, isz, isz);
+        art_shift = isz + ICON_PADDING * 2;
+        card_icon_drawn = true;
+    }
+    x += art_shift;
+
+    /* Vertically centre the two-line text block within the full row */
+    if (has_info) {
+        int fh = display->getcharheight();
+        int total_text_h = fh * 2; /* primary + secondary, no gap */
+        int text_top = y + (full_row_h - total_text_h) / 2;
+        y = text_top; /* always centre — no guard so block can shift up too */
+    }
+#endif
+
+    /* For card items, temporarily narrow the live viewport width so put_line
+     * clips long titles at the card right edge without creating a stack-local
+     * viewport (which would be captured as a dangling pointer by the scroll
+     * engine when linedes.scroll is true).
+     * Only applies when the card is actually drawn (has_card && has_info). */
+#ifdef HAVE_LCD_COLOR
+    int saved_vp_width = list_info->vp->width;
+    if (has_card && has_info)
+        list_info->vp->width -= LIST_LEFT_MARGIN;
+#endif
+
+    /* Suppress the item icon when a card art thumbnail is already present —
+     * the thumbnail already identifies the item type, the icon is redundant. */
+#ifdef HAVE_LCD_COLOR
+    const bool draw_icon = have_icons && !card_icon_drawn
+                           && !(has_card && art_shift > 0);
+#else
+    const bool draw_icon = have_icons;
+#endif
+
+#ifdef HAVE_LCD_COLOR
+    /* For card items (scroll disabled) add "..." when text overflows the
+     * available width, so the cut-off is visually intentional. */
+    char trunc_buf[MAX_PATH + 4];
+    if (has_card)
+    {
+        int avail_w = list_info->vp->width - x - LIST_LEFT_MARGIN;
+        if (draw_icon)
+            avail_w -= list_info->icon_width + ICON_PADDING;
+        int text_w;
+        display->getstringsize(dsp_text, &text_w, NULL);
+        if (text_w > avail_w)
+        {
+            int ell_w;
+            display->getstringsize("...", &ell_w, NULL);
+            int target_w = avail_w - ell_w;
+            size_t len = strlen(dsp_text);
+            if (len >= sizeof(trunc_buf)) len = sizeof(trunc_buf) - 4;
+            memcpy(trunc_buf, dsp_text, len + 1);
+            while (len > 0)
+            {
+                display->getstringsize(trunc_buf, &text_w, NULL);
+                if (text_w <= target_w) break;
+                trunc_buf[--len] = '\0';
+            }
+            trunc_buf[len] = '.'; trunc_buf[len+1] = '.';
+            trunc_buf[len+2] = '.'; trunc_buf[len+3] = '\0';
+            dsp_text = trunc_buf;
+        }
+    }
+#endif
+
     if (is_title)
     {
         if (have_icons)
@@ -118,16 +346,16 @@ static void _default_listdraw_fn(struct list_putlineinfo_t *list_info)
         else
             display->put_line(x, y, linedes, "$t", dsp_text);
     }
-    else if (show_cursor && have_icons)
+    else if (show_cursor && draw_icon)
     {
     /* the list can have both, one of or neither of cursor and item icons,
      * if both don't apply icon padding twice between the icons */
-        display->put_line(x, y, 
+        display->put_line(x, y,
                 linedes, "$*s$"ICON_PADDING_S"I$i$"ICON_PADDING_S"s$*t",
                 item_indent, is_selected ? Icon_Cursor : Icon_NOICON,
                 icon, item_offset, dsp_text);
     }
-    else if (show_cursor || have_icons)
+    else if (show_cursor || draw_icon)
     {
         display->put_line(x, y, linedes, "$*s$"ICON_PADDING_S"I$*t", item_indent,
                 show_cursor ? (is_selected ? Icon_Cursor:Icon_NOICON):icon,
@@ -137,6 +365,24 @@ static void _default_listdraw_fn(struct list_putlineinfo_t *list_info)
     {
         display->put_line(x, y, linedes, "$*s$*t", item_indent, item_offset, dsp_text);
     }
+
+#ifdef HAVE_LCD_COLOR
+    /* Draw secondary subtitle text below the primary line.
+     * Only shown when the card is drawn (has_card), so folders without art
+     * don't get a subtitle-only row that looks like a broken card. */
+    if (has_card && has_info)
+    {
+        int info_y = y + display->getcharheight(); /* subtitle flush below primary */
+        int info_x = x + item_indent + ((draw_icon || show_cursor) ?
+                          ICON_PADDING + list_info->icon_width : 0);
+        display->set_drawmode(DRMODE_FG);
+        display->set_foreground(is_selected ? LCD_RGBPACK(220, 220, 220)
+                                            : LCD_RGBPACK(160, 160, 160));
+        display->putsxy(info_x, info_y, list_info->info_str);
+        display->set_drawmode(DRMODE_SOLID);
+        list_info->vp->width = saved_vp_width;
+    }
+#endif
 }
 
 static bool draw_title(struct screen *display,
@@ -215,6 +461,11 @@ void list_draw(struct screen *display, struct gui_synclist *list)
     else
         callback_draw_item = _default_listdraw_fn;
 
+    if (list->backdrop_vp[screen])
+    {
+        display->set_viewport(list->backdrop_vp[screen]);
+        display->clear_viewport();
+    }
     struct viewport * last_vp = display->set_viewport(parent);
     display->clear_viewport();
     if (!list->scroll_all)
@@ -320,9 +571,14 @@ void list_draw(struct screen *display, struct gui_synclist *list)
 
     struct list_putlineinfo_t list_info =
     {
-        .x = 0, .y = 0, .vp = list_text_vp, .list = list,
+        .x = LIST_LEFT_MARGIN, .y = 0, .vp = list_text_vp, .list = list,
         .icon_width = icon_w, .is_title = false, .show_cursor = show_cursor,
-        .have_icons = have_icons, .linedes = &linedes, .display = display
+        .have_icons = have_icons, .linedes = &linedes, .display = display,
+#ifdef HAVE_LCD_COLOR
+        .art_pixels = NULL, .art_size = 0,
+        .info_str = NULL,
+#endif
+        .is_panel_top = false, .is_panel_bot = false,
     };
 
     for (i=start; i<end && i<list->nb_items; i++)
@@ -442,6 +698,37 @@ void list_draw(struct screen *display, struct gui_synclist *list)
         list_info.icon = icon;
         list_info.dsp_text = entry_name;
         list_info.item_offset = item_offset;
+        list_info.is_panel_top = (i == start);
+        list_info.is_panel_bot = (i == end - 1 || i == list->nb_items - 1);
+
+#ifdef HAVE_LCD_COLOR
+        /* Per-item thumbnail art */
+        list_info.art_pixels = NULL;
+        list_info.art_size   = 0;
+        if (list->callback_get_item_art)
+        {
+            char art_buf[MAX_PATH];
+            const char *folder = list->callback_get_item_art(
+                                     i, list->data, art_buf, sizeof(art_buf));
+            if (folder && folder[0])
+            {
+                list_info.art_pixels = thumb_cache_get(folder);
+                if (list_info.art_pixels)
+                    list_info.art_size = THUMB_SIZE;
+            }
+        }
+
+        /* Per-item subtitle info string */
+        static char info_buf[64];
+        list_info.info_str = NULL;
+        if (list->callback_get_item_info)
+        {
+            const char *info = list->callback_get_item_info(
+                                   i, list->data, info_buf, sizeof(info_buf));
+            if (info && info[0])
+                list_info.info_str = info;
+        }
+#endif
 
         callback_draw_item(&list_info);
     }

@@ -39,6 +39,9 @@
 #include "viewport.h"
 #include "appevents.h"
 #include "statusbar-skinned.h"
+#ifdef HAVE_LCD_COLOR
+#include "thumb_cache.h"
+#endif
 
 /* The minimum number of pending button events in queue before starting
  * to limit list drawing interval.
@@ -157,6 +160,8 @@ void gui_synclist_init(struct gui_synclist * gui_list,
     gui_list->callback_get_item_name = callback_get_item_name;
     gui_list->callback_speak_item = NULL;
     gui_list->callback_draw_item = NULL;
+    gui_list->callback_get_item_art = NULL;
+    gui_list->callback_get_item_info = NULL;
     gui_list->nb_items = 0;
     gui_list->selected_item = 0;
     gui_synclist_init_display_settings(gui_list);
@@ -173,7 +178,10 @@ void gui_synclist_init(struct gui_synclist * gui_list,
             gui_list->parent[i] = &list_parent[i];
         else
             gui_list->parent[i] = &parent[i];
+        gui_list->backdrop_vp[i] = NULL;
     }
+    gui_list->card_icon_bmp = NULL;
+    gui_list->card_icon_size = 0;
     list_init_viewports(gui_list);
     FOR_NB_SCREENS(i)
         list_init_item_height(gui_list, i);
@@ -193,6 +201,7 @@ void gui_synclist_init(struct gui_synclist * gui_list,
     gui_list->callback_get_item_color = NULL;
     gui_list->selection_color = NULL;
 #endif
+    gui_list->force_cards = false;
 }
 
 int gui_list_get_item_offset(struct gui_synclist * gui_list,
@@ -464,6 +473,45 @@ void gui_synclist_set_icon_callback(struct gui_synclist * lists,
                                     list_get_icon icon_callback)
 {
     lists->callback_get_item_icon = icon_callback;
+}
+
+void gui_synclist_set_art_callback(struct gui_synclist *lists,
+                                   list_get_name *art_callback)
+{
+    lists->callback_get_item_art = art_callback;
+#ifdef HAVE_LCD_COLOR
+    if (art_callback) {
+        /* Ensure row height is tall enough to show THUMB_SIZE thumbnails */
+        const int min_h = THUMB_SIZE;
+        FOR_NB_SCREENS(i) {
+            if (lists->line_height[i] < min_h)
+                lists->line_height[i] = min_h;
+        }
+    }
+#endif
+}
+
+void gui_synclist_set_info_callback(struct gui_synclist *lists,
+                                    list_get_name *info_callback)
+{
+    lists->callback_get_item_info = info_callback;
+#ifdef HAVE_LCD_COLOR
+    if (info_callback) {
+        FOR_NB_SCREENS(i) {
+            int min_h;
+            if (lists->callback_get_item_art) {
+                /* Art and two text lines fit exactly within THUMB_SIZE rows. */
+                min_h = THUMB_SIZE;
+            } else {
+                /* No art: row needs primary + secondary font lines + padding */
+                int fh = font_get(lists->parent[i]->font)->height;
+                min_h = fh * 2 + 10; /* two lines + padding */
+            }
+            if (lists->line_height[i] < min_h)
+                lists->line_height[i] = min_h;
+        }
+    }
+#endif
 }
 
 void gui_synclist_set_voice_callback(struct gui_synclist * lists,
