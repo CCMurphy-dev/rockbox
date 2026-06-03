@@ -55,6 +55,23 @@
 #include "statusbar-skinned.h"
 
 #include "icons.h"
+#include "bmp.h"
+
+/* Card-style UI applied to all menus via init_menu_lists */
+#define CARD_ICON_SIZE 22
+static fb_data _menu_card_icon_data[CARD_ICON_SIZE * CARD_ICON_SIZE * Icon_Last_Themeable];
+static struct bitmap _menu_card_icon_bmp;
+static bool _menu_card_icons_loaded = false;
+
+static void menu_load_card_icons(void)
+{
+    if (_menu_card_icons_loaded) return;
+    _menu_card_icon_bmp.data = (unsigned char *)_menu_card_icon_data;
+    int ret = read_bmp_file("/.rockbox/icons/sf_icons.22x22.bmp",
+                            &_menu_card_icon_bmp, sizeof(_menu_card_icon_data),
+                            FORMAT_ANY | FORMAT_TRANSPARENT, NULL);
+    if (ret > 0) _menu_card_icons_loaded = true;
+}
 
 /* gui api */
 #include "list.h"
@@ -265,6 +282,32 @@ static int init_menu_lists(const struct menu_item_ex *menu,
     current_submenus_menu = (struct menu_item_ex *)menu;
 
     gui_synclist_init(lists,get_menu_item_name,(void*)menu,false,1, parent);
+
+    /* ---- Card UI + split viewport for all menus ---- */
+    FOR_NB_SCREENS(i)
+        lists->line_height[i] = 40;
+    lists->force_cards = true;
+    lists->scrollbar   = SCROLLBAR_OFF;
+
+    menu_load_card_icons();
+    if (_menu_card_icons_loaded)
+    {
+        lists->card_icon_bmp  = &_menu_card_icon_bmp;
+        lists->card_icon_size = CARD_ICON_SIZE;
+    }
+
+    /* Split viewport: left 58% = list, right 42% = backdrop.
+     * Inline storage in gui_synclist is safe on do_menu's stack. */
+    {
+        struct viewport *vp = lists->parent[SCREEN_MAIN];
+        lists->_full_vp[SCREEN_MAIN]       = *vp;
+        lists->_list_vp[SCREEN_MAIN]       = *vp;
+        lists->_list_vp[SCREEN_MAIN].width = vp->width * 58 / 100;
+        lists->parent[SCREEN_MAIN]         = &lists->_list_vp[SCREEN_MAIN];
+        lists->backdrop_vp[SCREEN_MAIN]    = &lists->_full_vp[SCREEN_MAIN];
+    }
+    /* ------------------------------------------------ */
+
     title = init_title(menu, &icon, buf, buf_sz);
     gui_synclist_set_title(lists, title, icon);
     gui_synclist_set_icon_callback(lists, global_settings.show_icons?menu_get_icon:NULL);
@@ -426,7 +469,10 @@ int do_menu(const struct menu_item_ex *start_menu, int *start_selected,
      * by menu logic by bypassing get_action on the initial run */
     start_action = init_menu_lists(menu, &lists, selected, true, parent,
                                    buf, sizeof buf);
-    vps = *(lists.parent);
+    /* Use full-width viewport as parent for sub-menus — not the narrowed list panel.
+     * init_menu_lists narrows lists.parent to 58%; without this fix, each nested
+     * menu call would take 58% of the already-narrowed width (cascading collapse). */
+    vps = lists._full_vp;
     in_stringlist = ((menu->flags&MENU_TYPE_MASK) == MT_RETURN_ID);
     /* load the callback, and only reload it if menu changes */
     get_menu_callback(menu, &menu_callback);

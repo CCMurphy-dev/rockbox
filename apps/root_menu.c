@@ -51,6 +51,7 @@
 #include "viewport.h"
 
 #include "tree.h"
+#include "dir.h"
 #if CONFIG_TUNER
 #include "radio.h"
 #endif
@@ -102,11 +103,28 @@ static void rootmenu_start_playback_callback(unsigned short id, void *param)
 #endif
 
 static char current_track_path[MAX_PATH];
+static bool g_root_menu_active = false; /* true while do_menu(&root_menu_) is blocking */
+
 static void rootmenu_track_changed_callback(unsigned short id, void* param)
 {
     (void)id;
     struct mp3entry *id3 = ((struct track_event *)param)->id3;
     strmemccpy(current_track_path, id3->path, MAX_PATH);
+#ifdef HAVE_BACKDROP_IMAGE
+    /* If the root menu is currently visible, refresh the backdrop immediately
+       so the album art updates without the user leaving and re-entering root. */
+    if (g_root_menu_active)
+    {
+        char tdir[MAX_PATH];
+        strmemccpy(tdir, id3->path, MAX_PATH);
+        char *slash = strrchr(tdir, '/');
+        if (slash && slash != tdir)
+        {
+            *slash = '\0';
+            tree_update_album_menu_backdrop(tdir);
+        }
+    }
+#endif
 }
 static int browser(void* param)
 {
@@ -657,11 +675,44 @@ bool root_menu_is_changed(void* setting, void* defaultval)
     return *(bool*)setting;
 }
 
+#ifdef HAVE_BACKDROP_IMAGE
+static void rootmenu_set_random_backdrop(void)
+{
+    const char *music_dir = global_settings.start_directory;
+    DIR *d = opendir(music_dir);
+    if (!d) { tree_update_folder_backdrop(music_dir); return; }
+
+    char candidates[32][MAX_PATH];
+    int count = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL && count < 32)
+    {
+        if (ent->d_name[0] == '.') continue;
+        char probe[MAX_PATH];
+        snprintf(probe, MAX_PATH, "%s/%s/folder_backdrop.jpg",
+                 music_dir, ent->d_name);
+        int fd = open(probe, O_RDONLY);
+        if (fd >= 0)
+        {
+            close(fd);
+            snprintf(candidates[count], MAX_PATH, "%s/%s",
+                     music_dir, ent->d_name);
+            count++;
+        }
+    }
+    closedir(d);
+
+    if (count == 0) { tree_update_folder_backdrop(music_dir); return; }
+
+    int idx = (int)(current_tick & 0x7fffffff) % count;
+    tree_update_folder_backdrop(candidates[idx]);
+}
+#endif /* HAVE_BACKDROP_IMAGE */
+
 static int item_callback(int action,
                          const struct menu_item_ex *this_item,
                          struct gui_synclist *this_list)
 {
-    (void)this_list;
     switch (action)
     {
         case ACTION_TREE_STOP:
@@ -954,7 +1005,28 @@ void root_menu(void)
                  * button to be handled by HOST instead of rockbox */
                 ignore_back_button_stub(true);
 
+#ifdef HAVE_BACKDROP_IMAGE
+                {
+                    bool _loaded = false;
+                    if (current_track_path[0])
+                    {
+                        char tdir[MAX_PATH];
+                        strmemccpy(tdir, current_track_path, MAX_PATH);
+                        char *slash = strrchr(tdir, '/');
+                        if (slash && slash != tdir)
+                        {
+                            *slash = '\0';
+                            _loaded = tree_update_album_menu_backdrop(tdir);
+                        }
+                    }
+                    if (!_loaded)
+                        rootmenu_set_random_backdrop();
+                }
+#endif
+
+                g_root_menu_active = true;
                 next_screen = do_menu(&root_menu_, &selected, NULL, false);
+                g_root_menu_active = false;
 
                 ignore_back_button_stub(false);
 
