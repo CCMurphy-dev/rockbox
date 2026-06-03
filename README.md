@@ -32,26 +32,6 @@ The tag database browser (Album Artist → Artist → Album) gets the card treat
 - Albums are sorted **newest first** (year descending, alpha fallback)
 - Backdrop updates to the selected album / artist's folder art as you scroll
 
-### 4. WPS — volume slider
-
-On the Now Playing screen, scrolling the click wheel to adjust volume:
-
-- Swaps the progress bar for a **volume bar** (reverts after 3 seconds of inactivity)
-- Left time slot → `speaker.slash.fill` mute icon
-- Right time slot → `speaker.wave.3.fill` max-volume icon
-- Icons are transparent SF Symbols (no grey background)
-
-### 5. Quickscreen overlay fix
-
-The quickscreen overlay label now reads **"Paused"** when paused, matching the WPS `%?mp<>` tag text.
-
-### 6. macOS simulator build fixes
-
-Two patches make the iPod 5G simulator compile and run on macOS (Apple Silicon and Intel):
-
-- `system-target.h`: guards `current_core()` with `#ifdef SIMULATOR` — the real implementation reads a PP5020 hardware register at `0x60000000` which is not mapped in the macOS process, causing a crash on startup.
-- `thread-sdl.c`: adds stub `thread_get_priority` / `thread_set_priority` required at link time in the SDL-threads build.
-
 ---
 
 ## Installing on a real iPod
@@ -128,30 +108,6 @@ Then copy the theme (same as Option A step 3).
 4. Safely eject the iPod and reboot it.
 
 ---
-
-## macOS simulator (development / preview)
-
-The simulator lets you run the full Rockbox UI on your Mac without an iPod — useful for theme development and testing.
-
-#### Requirements
-
-- macOS (Apple Silicon or Intel)
-- Xcode Command Line Tools: `xcode-select --install`
-- Homebrew + SDL2: `brew install sdl2`
-
-#### Build and run
-
-```sh
-cd podissimo
-chmod +x build-simulator.sh run-simulator.sh
-./build-simulator.sh    # ~5-10 min first time
-./run-simulator.sh      # launches the simulator
-```
-
-The simulator opens a 320×240 window. Use the keyboard to navigate:
-- Arrow keys → click wheel (up/down scroll, left/right skip)
-- Return → centre button (select)
-- Escape → menu button
 
 #### Regenerating SF Symbol icons
 
