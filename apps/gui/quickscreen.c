@@ -40,6 +40,8 @@
 #include "shortcuts.h"
 #include "appevents.h"
 #include "statusbar-skinned.h"
+#include "skin_engine/wps_internals.h"
+#include "tree.h"
 
  /* 1 top, 1 bottom, 2 on either side, 1 for the icons
   * if enough space, top and bottom have 2 lines */
@@ -56,9 +58,36 @@ struct quickscreen
     struct viewport parent[NB_SCREENS];
     struct viewport vps[NB_SCREENS][QUICKSCREEN_ITEM_COUNT];
     struct viewport vp_icons[NB_SCREENS];
+    /* WPS-style overlay — positions and fonts match classicpod_dark.wps exactly */
+    struct viewport vp_status[NB_SCREENS];   /* "Now Playing/Paused" — x=6, y=4       */
+    struct viewport vp_title[NB_SCREENS];    /* track title (bold)   — x=4,  y=194     */
+    struct viewport vp_artist[NB_SCREENS];   /* artist               — x=4,  y=215     */
+    struct viewport vp_divider[NB_SCREENS];  /* "|" separator        — x=148, y=215    */
+    struct viewport vp_album[NB_SCREENS];    /* album                — x=172, y=215    */
     int button_enter;
     enum quickscreen_return result;
 };
+
+/* Resolve the LCD font ID for a given WPS skin font slot (e.g. slot 5 = Bold 18px).
+ * Iterates the WPS viewport tree to find the first viewport using that slot and
+ * returns its resolved vp.font. WPS data stays in memory even when WPS is inactive.
+ * Falls back to FONT_UI if not found. */
+static int qs_get_wps_font(enum screen_type screen, int slot)
+{
+    struct gui_wps *gwps = skin_get_gwps(WPS, screen);
+    if (!gwps || !gwps->data) return FONT_UI;
+    char *buf = get_skin_buffer(gwps->data);
+    if (!buf) return FONT_UI;
+    struct skin_element *el;
+    for (el = SKINOFFSETTOPTR(buf, gwps->data->tree);
+         el; el = SKINOFFSETTOPTR(buf, el->next))
+    {
+        struct skin_viewport *svp = SKINOFFSETTOPTR(buf, el->data);
+        if (svp && svp->parsed_fontid == slot)
+            return svp->vp.font;
+    }
+    return FONT_UI;
+}
 
 static void quickscreen_fix_viewports(struct quickscreen *qs, enum screen_type screen)
 {
@@ -171,6 +200,60 @@ static void quickscreen_fix_viewports(struct quickscreen *qs, enum screen_type s
     vps[QUICKSCREEN_BOTTOM].flags |= VP_FLAG_ALIGN_CENTER;  /* centered */
     vps[QUICKSCREEN_RIGHT].flags  &= ~VP_FLAG_ALIGNMENT_MASK;/* right aligned*/
     vps[QUICKSCREEN_RIGHT].flags  |= VP_FLAG_ALIGN_RIGHT;
+
+    /* WPS-style overlay viewports — exact pixel positions from classicpod_dark.wps.
+     * Font slot 4 = 18px Regular, slot 5 = 18px Bold (WPS skin font table). */
+    int reg_font  = qs_get_wps_font(screen, 4);
+    int bold_font = qs_get_wps_font(screen, 5);
+
+    /* "Now Playing/Paused" — matches WPS sL viewport (x=6, y=4, w=288, h=20, font Regular) */
+    qs->vp_status[screen] = *parent;
+    qs->vp_status[screen].x      = 6;
+    qs->vp_status[screen].y      = 4;
+    qs->vp_status[screen].width  = 288;
+    qs->vp_status[screen].height = 20;
+    qs->vp_status[screen].font   = reg_font;
+    qs->vp_status[screen].flags &= ~VP_FLAG_ALIGNMENT_MASK; /* left-aligned */
+
+    /* Track title — matches WPS 'ti' viewport (x=4, y=194, w=312, h=18, Bold, centered) */
+    qs->vp_title[screen] = *parent;
+    qs->vp_title[screen].x      = 4;
+    qs->vp_title[screen].y      = 194;
+    qs->vp_title[screen].width  = 312;
+    qs->vp_title[screen].height = 18;
+    qs->vp_title[screen].font   = bold_font;
+    qs->vp_title[screen].flags &= ~VP_FLAG_ALIGNMENT_MASK;
+    qs->vp_title[screen].flags |= VP_FLAG_ALIGN_CENTER;
+
+    /* Artist — matches WPS 'ar' viewport (x=4, y=215, w=144, h=18, Regular, centered) */
+    qs->vp_artist[screen] = *parent;
+    qs->vp_artist[screen].x      = 4;
+    qs->vp_artist[screen].y      = 215;
+    qs->vp_artist[screen].width  = 144;
+    qs->vp_artist[screen].height = 18;
+    qs->vp_artist[screen].font   = reg_font;
+    qs->vp_artist[screen].flags &= ~VP_FLAG_ALIGNMENT_MASK;
+    qs->vp_artist[screen].flags |= VP_FLAG_ALIGN_CENTER;
+
+    /* "|" divider — matches WPS 'dv' viewport (x=148, y=215, w=24, h=18, centered) */
+    qs->vp_divider[screen] = *parent;
+    qs->vp_divider[screen].x      = 148;
+    qs->vp_divider[screen].y      = 215;
+    qs->vp_divider[screen].width  = 24;
+    qs->vp_divider[screen].height = 18;
+    qs->vp_divider[screen].font   = reg_font;
+    qs->vp_divider[screen].flags &= ~VP_FLAG_ALIGNMENT_MASK;
+    qs->vp_divider[screen].flags |= VP_FLAG_ALIGN_CENTER;
+
+    /* Album — matches WPS 'al' viewport (x=172, y=215, w=144, h=18, Regular, centered) */
+    qs->vp_album[screen] = *parent;
+    qs->vp_album[screen].x      = 172;
+    qs->vp_album[screen].y      = 215;
+    qs->vp_album[screen].width  = 144;
+    qs->vp_album[screen].height = 18;
+    qs->vp_album[screen].font   = reg_font;
+    qs->vp_album[screen].flags &= ~VP_FLAG_ALIGNMENT_MASK;
+    qs->vp_album[screen].flags |= VP_FLAG_ALIGN_CENTER;
 }
 
 static void quickscreen_draw(struct quickscreen *qs, enum screen_type screen)
@@ -183,7 +266,13 @@ static void quickscreen_draw(struct quickscreen *qs, enum screen_type screen)
     struct viewport *vps = qs->vps[screen];
     struct viewport *vp_icons = &qs->vp_icons[screen];
     struct viewport *last_vp = display->set_viewport(parent);
+#ifdef HAVE_BACKDROP_IMAGE
+    /* Show the cover backdrop (loaded by quickscreen_run) behind the QS widgets. */
+    skin_backdrop_show(sb_get_backdrop(screen));
+    display->clear_display();
+#else
     display->clear_viewport();
+#endif
 
     for (i = 0; i < QUICKSCREEN_ITEM_COUNT; i++)
     {
@@ -191,6 +280,7 @@ static void quickscreen_draw(struct quickscreen *qs, enum screen_type screen)
         if (!qs->items[i])
             continue;
         display->set_viewport(vp);
+        vp->drawmode = DRMODE_FG; /* text only — no background fill over backdrop */
 
         title = P2STR(ID2P(qs->items[i]->lang_id));
         temp = option_value_as_int(qs->items[i]);
@@ -201,12 +291,12 @@ static void quickscreen_draw(struct quickscreen *qs, enum screen_type screen)
         {
             char text[MAX_PATH];
             snprintf(text, sizeof text, "%s: %s", title, value);
-            display->puts_scroll(0, 0, text);
+            display->puts(0, 0, text);
         }
         else
         {
-            display->puts_scroll(0, 0, title);
-            display->puts_scroll(0, 1, value);
+            display->puts(0, 0, title);
+            display->puts(0, 1, value);
         }
     }
     /* draw the icons */
@@ -231,6 +321,43 @@ static void quickscreen_draw(struct quickscreen *qs, enum screen_type screen)
     {
         display->mono_bitmap(bitmap_icons_7x8[Icon_DownArrow],
             (vp_icons->width/2) - 4, vp_icons->height - 8, 7, 8);
+    }
+
+    /* WPS-style track info overlay — exact positions and fonts matching classicpod_dark.wps */
+    struct mp3entry *id3 = audio_current_track();
+    if (id3)
+    {
+        bool paused = (audio_status() & AUDIO_STATUS_PAUSE) != 0;
+
+        /* "Now Playing" / "Now Paused" at exact WPS sL position (x=6, y=4) */
+        struct viewport *vp_s = &qs->vp_status[screen];
+        vp_s->drawmode = DRMODE_FG;
+        display->set_viewport(vp_s);
+        display->puts(0, 0, paused ? "Paused" : "Now Playing");
+
+        /* Track title — bold, centered, WPS 'ti' position */
+        struct viewport *vp_ti = &qs->vp_title[screen];
+        vp_ti->drawmode = DRMODE_FG;
+        display->set_viewport(vp_ti);
+        display->puts(0, 0, id3->title ? id3->title : "");
+
+        /* Artist — centered in left block, WPS 'ar' position */
+        struct viewport *vp_ar = &qs->vp_artist[screen];
+        vp_ar->drawmode = DRMODE_FG;
+        display->set_viewport(vp_ar);
+        display->puts(0, 0, id3->artist ? id3->artist : "");
+
+        /* "|" divider — centered, WPS 'dv' position */
+        struct viewport *vp_dv = &qs->vp_divider[screen];
+        vp_dv->drawmode = DRMODE_FG;
+        display->set_viewport(vp_dv);
+        display->puts(0, 0, "|");
+
+        /* Album — centered in right block, WPS 'al' position */
+        struct viewport *vp_al = &qs->vp_album[screen];
+        vp_al->drawmode = DRMODE_FG;
+        display->set_viewport(vp_al);
+        display->puts(0, 0, id3->album ? id3->album : "");
     }
 
     skin_mark_dirty(display->screen_type);
@@ -349,8 +476,6 @@ static void cleanup(void *parameter)
 
     FOR_NB_SCREENS(i)
     {
-        for (int j = 0; j < QUICKSCREEN_ITEM_COUNT; j++)
-            screens[i].scroll_stop_viewport(&qs->vps[i][j]);
         viewportmanager_theme_undo(i, !(qs->result & QUICKSCREEN_GOTO_SHORTCUTS_MENU));
     }
     /* Eliminate flashing of parent during transition to Shortcuts */
@@ -370,6 +495,25 @@ static void quickscreen_run(struct quickscreen * qs)
     bool can_quit = false;
 
     push_current_activity(ACTIVITY_QUICKSCREEN);
+
+#ifdef HAVE_BACKDROP_IMAGE
+    /* Load .cover_backdrop.jpg from the currently playing track's directory.
+     * Falls back to folder_backdrop.jpg then gradient. */
+    {
+        char qs_dir[MAX_PATH];
+        struct mp3entry *id3 = audio_current_track();
+        if (id3 && id3->path[0])
+        {
+            strlcpy(qs_dir, id3->path, sizeof(qs_dir));
+            char *slash = strrchr(qs_dir, '/');
+            if (slash && slash != qs_dir)
+            {
+                *slash = '\0';
+                tree_update_cover_backdrop(qs_dir);
+            }
+        }
+    }
+#endif
 
     FOR_NB_SCREENS(i)
     {
