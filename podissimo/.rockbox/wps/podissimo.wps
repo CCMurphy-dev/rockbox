@@ -1,0 +1,64 @@
+#
+#  podissimo — WPS (Now Playing Screen)
+#  iPod Video 5th Gen (320×240)
+#
+
+%wd
+%Fl(3,14-SF-Pro-Text-Regular.fnt)
+%Fl(4,18-SF-Pro-Text-Regular.fnt)
+%Fl(5,18-SF-Pro-Text-Bold.fnt)
+%xl(B,BatteryStatus.bmp,12)
+%xl(C,ChargeStatus.bmp,11)
+%xl(D,ShuffleStatus.bmp,1)
+%xl(E,RepeatAll.bmp,1)
+%xl(F,RepeatOne.bmp,1)
+%xl(VI,VolumeIcons.bmp,4)
+
+#== BACKDROP ==#
+%V(0,0,-,-,-)%VB
+%Cl(0,0,320,240)
+%?C<%Cd|%dr(0,0,320,240,111111)>
+
+#== CONTROLLER ==#
+%V(0,0,-,-,-)
+%Vd(sL)
+%Vd(sR)
+%Vd(si)
+%Vd(ri)
+%Vd(tL)
+%Vd(pb)
+%Vd(tR)
+%Vd(ti)
+%Vd(ar)
+%Vd(dv)
+%Vd(al)
+
+#== STATUS BAR ==#
+%Vl(sL,6,4,220,20,4)
+%Vf(ffffff)%al%?mp<Stopped|Now Playing|Paused|Now Playing|Now Playing>
+%Vl(sR,292,7,26,14,-)
+%?bp<%xd(C,%bl)|%xd(B,%bl)>
+%Vl(si,252,7,18,14,-)
+%?ps<%xd(D)|>
+%Vl(ri,272,7,18,14,-)
+%?mm<|%xd(E)|%xd(F)||>
+
+#== PROGRESS + TIMES ==#
+%Vl(tL,2,175,44,16,3)
+%Vf(ffffff)%al
+%?mv(3)<%ac%xd(VI,0)|%ar%pc>
+%Vl(pb,52,181,216,4,4)
+%Vf(ffffff)%?mv(3)<%pv(0,0,216,4)|%pb(0,0,216,4)>
+%Vl(tR,274,175,44,18,3)
+%Vf(ffffff)%al
+%?mv(3)<%ac%xd(VI,3)|%pr>
+
+#== METADATA ==#
+%Vl(ti,4,194,312,18,5)
+%Vf(ffffff)%s%ac%?it<%it|%fn>
+%Vl(ar,4,215,144,18,4)
+%Vf(ffffff)%s%ac%?ia<%ia|>
+%Vl(dv,148,215,24,18,4)
+%Vf(ffffff)%ac|
+%Vl(al,172,215,144,18,4)
+%Vf(ffffff)%s%ac%?id<%id|>

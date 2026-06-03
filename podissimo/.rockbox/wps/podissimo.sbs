@@ -1,0 +1,41 @@
+#
+#  podissimo — SBS (System / Menu Screen)
+#  iPod Video 5th Gen (320×240)
+#
+
+%xl(B,BatteryStatus.bmp,12)
+%xl(C,ChargeStatus.bmp,11)
+
+%Fl(3,18-SF-Pro-Text-Bold.fnt)
+%Fl(4,18-SF-Pro-Text-Regular.fnt)
+
+#============================================================
+# BACKDROP BUFFER — backdrop JPEG loaded by C (tree_update_album_menu_backdrop)
+# shows through here. No %dr: that would overwrite the JPEG with solid colour.
+# No %Cl/%Cd: menu_backdrop.jpg has the crisp right-panel art baked in at full
+# panel height. Fallback when no JPEG: dark gradient from set_gradient_fallback.
+#============================================================
+%V(0,0,-,-,-)%VB
+
+#============================================================
+# HEADER — full-width background clear + title text
+#============================================================
+
+# Full-width header background — on SKIN_REFRESH_ALL, clear_viewport() copies the gradient
+# into the entire y=0..32 band, filling margins around the title/battery viewports
+%V(0,0,320,32,-)
+%al
+
+# Title at WPS sL position: font 4/Regular, x=6, y=4, h=20 — transparent over backdrop
+%V(6,4,288,20,4)%Vf(ffffff)
+%al%Lt
+
+# Battery at WPS sR position: x=292, y=7, w=26, h=14 — transparent over backdrop
+%V(292,7,26,14,-)
+%?bp<%xd(C,%bl)|%xd(B,%bl)>
+
+#============================================================
+# INFO VIEWPORT — list content area (y=32 leaves 8px gap below header)
+#============================================================
+%Vi(-,0,32,-,-,4)
+%Vf(ffffff)

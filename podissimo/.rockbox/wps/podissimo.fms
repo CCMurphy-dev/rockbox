@@ -1,0 +1,53 @@
+#
+#   podissimo — FMS (FM Radio Screen)
+#   Minimal BMP-free skin — matches the SBS style
+#   Target: iPod Video 5G, 320×240
+#
+%wd
+%Fl(3,18-Cantarell-Bold.fnt)
+%Fl(4,18-Cantarell-Regular.fnt)
+
+#--- Background ---#
+%V(0,0,-,-,4)
+%Vb(111111)
+%VB
+
+#--- Blue header bar (28px) ---#
+%V(0,0,-,28,3)
+%dr(0,0,-,-,1a6ef0)
+%Vf(ffffff)
+%al FM Radio
+
+#--- Battery % (top right) ---#
+%V(256,6,60,16,4)
+%Vf(ffffff)
+%ar%?bp<+>%bl%%
+
+#--- 1px separator ---#
+%V(0,28,-,1,-)
+%dr(0,0,-,-,0d3ea8)
+
+#--- Frequency display (large, centered) ---#
+%V(0,60,-,40,3)
+%Vf(ffffff)
+%ac%tf MHz
+
+#--- Stereo indicator ---#
+%V(0,108,-,22,4)
+%Vf(888888)
+%ac%?ts<Stereo|Mono>
+
+#--- Station name (preset name if available) ---#
+%V(20,138,-,22,4)
+%Vf(cccccc)
+%ac%?Tn<%Tn|—>
+
+#--- Scan / preset info ---#
+%V(20,168,-,22,4)
+%Vf(666666)
+%ac%?tm<%Sx(Scan)|%Ti %Sx(of) %Tc>
+
+#--- Mute indicator ---#
+%V(0,210,-,22,4)
+%Vf(cc4444)
+%ac%?mm<MUTED|>
